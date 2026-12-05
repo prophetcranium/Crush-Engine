@@ -10,37 +10,27 @@ class Atlas:
         self.cell_w = S.TEX_SIZE
         self.cell_h = S.TEX_SIZE
         self.ok = False
-        self._candidates = candidates
-        self._load()
+        self._load(candidates)
 
-    def _find(self):
-        for p in self._candidates:
+    def _load(self, candidates):
+        path = None
+        for p in candidates:
             if os.path.exists(p):
-                return p
-        return None
-
-    def _load(self):
-        path = self._find()
+                path = p
+                break
         if path is None:
             print(f"[!] {self.name} не найден — заглушки")
             return
         try:
-            # convert_alpha() сохраняет прозрачность
             self.image = pygame.image.load(path).convert_alpha()
         except Exception as ex:
             print(f"[!] Ошибка загрузки {self.name}:", ex)
             return
-
         aw, ah = self.image.get_size()
-        total_pad_w = 2 * S.ATLAS_PADDING + max(0, S.ATLAS_COLS - 1) * S.ATLAS_SPACING
-        total_pad_h = 2 * S.ATLAS_PADDING + max(0, S.ATLAS_ROWS - 1) * S.ATLAS_SPACING
-        usable_w = aw - total_pad_w
-        usable_h = ah - total_pad_h
-        if usable_w <= 0 or usable_h <= 0:
-            print(f"[!] {self.name} {aw}×{ah} слишком мал")
-            return
-        self.cell_w = usable_w // S.ATLAS_COLS
-        self.cell_h = usable_h // S.ATLAS_ROWS
+        pw = 2 * S.ATLAS_PADDING + (S.ATLAS_COLS - 1) * S.ATLAS_SPACING
+        ph = 2 * S.ATLAS_PADDING + (S.ATLAS_ROWS - 1) * S.ATLAS_SPACING
+        self.cell_w = (aw - pw) // S.ATLAS_COLS
+        self.cell_h = (ah - ph) // S.ATLAS_ROWS
         if self.cell_w <= 0 or self.cell_h <= 0:
             print(f"[!] {self.name}: некорректный размер ячейки")
             return
@@ -48,9 +38,7 @@ class Atlas:
         print(f"[+] {self.name}: {path} ({aw}×{ah}, ячейка {self.cell_w}×{self.cell_h})")
 
     def cell_rect(self, col, row):
-        if not self.ok:
-            return None
-        if col < 0 or row < 0 or col >= S.ATLAS_COLS or row >= S.ATLAS_ROWS:
+        if not self.ok or not (0 <= col < S.ATLAS_COLS and 0 <= row < S.ATLAS_ROWS):
             return None
         x = S.ATLAS_PADDING + col * (self.cell_w + S.ATLAS_SPACING)
         y = S.ATLAS_PADDING + row * (self.cell_h + S.ATLAS_SPACING)
@@ -68,7 +56,6 @@ class Atlas:
             tile = self.image.subsurface(rect).copy()
         except ValueError:
             return self._placeholder((255, 0, 255), size)
-        # Сохраняем прозрачность при масштабировании
         if tile.get_width() != size or tile.get_height() != size:
             tile = pygame.transform.smoothscale(tile, (size, size))
         if tile.get_alpha() is None:
@@ -91,87 +78,57 @@ class Atlas:
         dbg = pygame.Surface((dbg_w, dbg_h))
         dbg.fill((20, 20, 20))
         dbg.blit(self.image, (0, 0))
+        font = pygame.font.SysFont("monospace", 11)
         for r in range(rows):
             for c in range(cols):
                 rect = self.cell_rect(c, r)
                 if rect:
                     pygame.draw.rect(dbg, (0, 255, 0), rect, 1)
-        y_off = self.image.get_height() + 10
-        font = pygame.font.SysFont("monospace", 11)
-        for r in range(rows):
-            for c in range(cols):
                 tx = c * (ts + 4) + 4
-                ty = y_off + r * (ts + 4)
-                t = self.slice_tile(c, r, ts)
-                dbg.blit(t, (tx, ty))
+                ty = self.image.get_height() + 10 + r * (ts + 4)
+                dbg.blit(self.slice_tile(c, r, ts), (tx, ty))
                 pygame.draw.rect(dbg, (0, 255, 0), (tx, ty, ts, ts), 1)
-                lbl = font.render(f"{c},{r}", True, (255, 255, 0))
-                dbg.blit(lbl, (tx + 2, ty + 2))
-        info = font.render(
-            f"{self.name}: {self.image.get_width()}x{self.image.get_height()} "
-            f"cell {self.cell_w}x{self.cell_h}",
-            True, (200, 200, 200))
-        dbg.blit(info, (4, self.image.get_height() + 2))
+                dbg.blit(font.render(f"{c},{r}", True, (255, 255, 0)), (tx + 2, ty + 2))
         pygame.image.save(dbg, path)
-        print(f"[i] debug: {path}")
 
 
 class Textures:
     def __init__(self, atlases):
-        walls_atlas = atlases.get('walls')
-        doors_atlas = atlases.get('doors')
-        pickups_atlas = atlases.get('pickups')
-        enemies_atlas = atlases.get('enemies')
+        walls = atlases['walls']
+        doors = atlases['doors']
+        pickups = atlases['pickups']
+        enemies = atlases['enemies']
+        decor = atlases['decor']
 
-        self.walls = {}
-        for i in range(S.WALL_VARIANTS):
-            col = i % S.ATLAS_COLS
-            row = i // S.ATLAS_COLS
-            self.walls[i] = walls_atlas.slice_tile(col, row, S.TEX_SIZE)
+        self.walls = {i: walls.slice_tile(i % S.ATLAS_COLS, i // S.ATLAS_COLS, S.TEX_SIZE)
+                      for i in range(S.WALL_VARIANTS)}
 
         self.doors = {
-            'normal': doors_atlas.slice_tile(*S.IDX_DOOR_NORMAL, S.TEX_SIZE),
-            'exit':   doors_atlas.slice_tile(*S.IDX_DOOR_EXIT,   S.TEX_SIZE),
-            'gold':   doors_atlas.slice_tile(*S.IDX_DOOR_GOLD,   S.TEX_SIZE),
-            'silver': doors_atlas.slice_tile(*S.IDX_DOOR_SILVER, S.TEX_SIZE),
+            'normal': doors.slice_tile(*S.IDX_DOOR_NORMAL, S.TEX_SIZE),
+            'gold':   doors.slice_tile(*S.IDX_DOOR_GOLD,   S.TEX_SIZE),
+            'silver': doors.slice_tile(*S.IDX_DOOR_SILVER, S.TEX_SIZE),
+            'bronze': doors.slice_tile(*S.IDX_DOOR_BRONZE, S.TEX_SIZE),
         }
-        self.door_normal = self.doors['normal']
-        self.door_exit = self.doors['exit']
 
-        self.keys = {
-            'key_normal': pickups_atlas.slice_tile(*S.IDX_KEY_NORMAL, S.KEY_SIZE),
-            'key_exit':   pickups_atlas.slice_tile(*S.IDX_KEY_EXIT,   S.KEY_SIZE),
-            'key_gold':   pickups_atlas.slice_tile(*S.IDX_KEY_GOLD,   S.KEY_SIZE),
-            'key_silver': pickups_atlas.slice_tile(*S.IDX_KEY_SILVER, S.KEY_SIZE),
-        }
-        self.key = self.keys['key_normal']
+        self.keys = {kid: pickups.slice_tile(*cell, S.PICKUP_SIZE)
+                     for kid, cell in (('key_gold', S.IDX_KEY_GOLD),
+                                       ('key_silver', S.IDX_KEY_SILVER),
+                                       ('key_bronze', S.IDX_KEY_BRONZE))}
 
-        self.health = pickups_atlas.slice_tile(*S.IDX_HEALTH, 40)
-        self.armor  = pickups_atlas.slice_tile(*S.IDX_ARMOR,  40)
-
-        self.ammo = {
-            aid: pickups_atlas.slice_tile(*cell, 32)
-            for aid, cell in S.IDX_AMMO.items()
-        }
-        self.weapons = {
-            wid: pickups_atlas.slice_tile(*cell, 32)
-            for wid, cell in S.IDX_WEAPON.items()
-        }
-        self.treasures = {
-            tid: pickups_atlas.slice_tile(*cell, 48)
-            for tid, cell in S.IDX_TREASURE.items()
-        }
+        self.health = pickups.slice_tile(*S.IDX_HEALTH, S.PICKUP_SIZE)
+        self.armor  = pickups.slice_tile(*S.IDX_ARMOR,  S.PICKUP_SIZE)
+        self.ammo     = {aid: pickups.slice_tile(*c, S.PICKUP_SIZE) for aid, c in S.IDX_AMMO.items()}
+        self.weapons  = {wid: pickups.slice_tile(*c, S.PICKUP_SIZE) for wid, c in S.IDX_WEAPON.items()}
+        self.treasures= {tid: pickups.slice_tile(*c, S.PICKUP_SIZE) for tid, c in S.IDX_TREASURE.items()}
 
         self.enemies = {}
         for eid in S.ENEMY_IDS:
             frames = []
             for fi in range(len(S.ENEMY_FRAME_NAMES)):
                 cell = S.enemy_frame_cell(eid, fi)
-                if cell is None:
-                    frames.append(Atlas._placeholder((255, 0, 255), 48))
-                else:
-                    frames.append(enemies_atlas.slice_tile(*cell, 48))
+                frames.append(enemies.slice_tile(*cell, S.ENEMY_FRAME_SIZE)
+                              if cell else Atlas._placeholder((255, 0, 255), S.ENEMY_FRAME_SIZE))
             self.enemies[eid] = frames
 
-        self.enemy_static = {eid: frames[0]
-                              for eid, frames in self.enemies.items()}
+        self.decor = {did: decor.slice_tile(i % S.ATLAS_COLS, i // S.ATLAS_COLS, S.DECOR_SIZE)
+                      for i, did in enumerate(S.DECOR_IDS)}
